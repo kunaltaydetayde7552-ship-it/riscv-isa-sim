@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: $0 <spike> <elf>" >&2
+  exit 2
+fi
+
+SPIKE=$1
+ELF=$2
+ISA=rv64gcv_zvt8t_zvti8i32mm
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+
+declare -A pc
+for symbol in vtmms_mt4 vtmms_mt6 vtmmu_mt4 vtmmu_mt6; do
+  pc[$symbol]=$(readelf -Ws "$ELF" | awk -v symbol="$symbol" '$8 == symbol {print "0x" $2}')
+  [[ -n ${pc[$symbol]} ]]
+done
+
+timeout 10 "$SPIKE" --disable-dtb --isa="$ISA" -l --log-commits "$ELF" >"$LOG" 2>&1
+
+for symbol in vtmms_mt4 vtmmu_mt4; do
+  ! grep -Fq "exception trap_illegal_instruction, epc ${pc[$symbol]}" "$LOG"
+done
+
+for symbol in vtmms_mt6 vtmmu_mt6; do
+  grep -Fq "exception trap_illegal_instruction, epc ${pc[$symbol]}" "$LOG"
+done
+
+[[ $(grep -Fc 'exception trap_illegal_instruction' "$LOG") -eq 2 ]]
+
+echo "Zvt tile specifier regression passed"
